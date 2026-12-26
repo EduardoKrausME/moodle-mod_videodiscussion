@@ -27,12 +27,13 @@ namespace mod_videodiscussion;
 use advanced_testcase;
 use context_course;
 use context_module;
-use required_capability_exception;
+use require_login_exception;
 
 /**
  * Uploaded video URLs must resolve to files in the activity's own context.
  *
  * @covers ::videodiscussion_pluginfile
+ * @covers ::videodiscussion_get_video_file
  * @covers \mod_videodiscussion\player::config
  */
 final class pluginfile_test extends advanced_testcase {
@@ -92,35 +93,28 @@ final class pluginfile_test extends advanced_testcase {
     }
 
     /**
-     * Exercise file delivery without streaming bytes or terminating PHPUnit.
+     * Exercise rejected requests through the actual callback.
      *
-     * A matching ETag makes core return before flushing output buffers. This
-     * still requires the callback to locate the file and call send_stored_file().
-     * Actual Range responses and playback require HTTP/browser integration tests.
+     * Range requests make require_login() throw instead of redirecting. Successful
+     * file resolution is tested separately because delivery sends HTTP headers.
      *
      * @param array $args File arguments after the area.
-     * @param \stored_file $file Expected file.
      * @return mixed Callback result.
      */
-    private function request_video(array $args, \stored_file $file) {
+    private function request_video(array $args) {
         $server = $_SERVER;
-        $ignoreabort = ignore_user_abort();
-        $status = http_response_code();
         try {
-            $_SERVER['HTTP_IF_NONE_MATCH'] = '"' . $file->get_contenthash() . '"';
-            unset($_SERVER['HTTP_IF_MODIFIED_SINCE'], $_SERVER['HTTP_RANGE']);
+            $_SERVER['HTTP_RANGE'] = 'bytes=0-';
             return videodiscussion_pluginfile(
                 $this->course, $this->cm, $this->context, 'video', $args, false, ['dontdie' => true]
             );
         } finally {
             $_SERVER = $server;
-            ignore_user_abort($ignoreabort);
-            http_response_code($status ?: 200);
         }
     }
 
     /**
-     * Player URLs round-trip through the actual callback and File API.
+     * Player URLs resolve through the callback's file resolver and File API.
      *
      * @dataProvider uploaded_video_provider
      * @param string $filepath Stored directory.
@@ -146,7 +140,10 @@ final class pluginfile_test extends advanced_testcase {
         $prefix = '/' . $this->context->id . '/mod_videodiscussion/video/';
         $this->assertSame($prefix . '0' . $filepath . $filename, $path);
         $args = explode('/', substr($path, strlen($prefix)));
-        $this->assertNull($this->request_video($args, $file));
+        $resolved = videodiscussion_get_video_file($this->context, $args);
+        $this->assertInstanceOf(\stored_file::class, $resolved);
+        $this->assertSame($file->get_id(), $resolved->get_id());
+        $this->assertSame($file->get_content(), $resolved->get_content());
     }
 
     /**
@@ -171,8 +168,8 @@ final class pluginfile_test extends advanced_testcase {
      * @param array $args Requested file arguments.
      */
     public function test_invalid_arguments_are_rejected(array $args): void {
-        $file = $this->create_video();
-        $this->assertFalse($this->request_video($args, $file));
+        $this->create_video();
+        $this->assertFalse($this->request_video($args));
     }
 
     /**
@@ -199,11 +196,11 @@ final class pluginfile_test extends advanced_testcase {
      * The callback must not serve files from another activity's context.
      */
     public function test_other_activity_file_is_not_served(): void {
-        $file = $this->create_video();
+        $this->create_video();
         $other = $this->getDataGenerator()->create_module('videodiscussion', ['course' => $this->course->id]);
         $this->context = context_module::instance($other->cmid);
         $this->cm = get_fast_modinfo($this->course)->get_cm($other->cmid);
-        $this->assertFalse($this->request_video(['0', 'sample.mp4'], $file));
+        $this->assertFalse($this->request_video(['0', 'sample.mp4']));
     }
 
     /**
@@ -224,12 +221,14 @@ final class pluginfile_test extends advanced_testcase {
     public function test_view_capability_is_required(): void {
         global $DB, $USER;
 
-        $file = $this->create_video();
+        $this->create_video();
         $studentrole = $DB->get_field('role', 'id', ['shortname' => 'student'], MUST_EXIST);
         assign_capability('mod/videodiscussion:view', CAP_PROHIBIT, $studentrole, $this->context->id);
         $this->setUser($USER->id);
-        $this->expectException(required_capability_exception::class);
-        $this->request_video(['0', 'sample.mp4'], $file);
+        $this->assertFalse(has_capability('mod/videodiscussion:view', $this->context));
+        // Moodle hides modules without their view capability during require_login().
+        $this->expectException(require_login_exception::class);
+        $this->request_video(['0', 'sample.mp4']);
     }
 
     /**

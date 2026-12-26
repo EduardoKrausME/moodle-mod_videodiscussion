@@ -172,6 +172,23 @@ function videodiscussion_pluginfile($course, $cm, $context, $filearea, $args, $f
     require_login($course, true, $cm);
     require_capability('mod/videodiscussion:view', $context);
 
+    $file = videodiscussion_get_video_file($context, $args);
+    if (!$file) {
+        return false;
+    }
+    send_stored_file($file, DAYSECS, 0, false, $options);
+}
+
+/**
+ * Resolves an uploaded video without sending HTTP headers or file content.
+ *
+ * The caller must enforce access to the activity before using the file.
+ *
+ * @param context_module $context Activity context.
+ * @param array $args File arguments after the video area.
+ * @return stored_file|false
+ */
+function videodiscussion_get_video_file(context_module $context, array $args) {
     if (count($args) < 2 || (string)array_shift($args) !== '0') {
         return false;
     }
@@ -183,7 +200,7 @@ function videodiscussion_pluginfile($course, $cm, $context, $filearea, $args, $f
     if (!$file || $file->is_directory()) {
         return false;
     }
-    send_stored_file($file, DAYSECS, 0, false, $options);
+    return $file;
 }
 
 /**
