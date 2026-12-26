@@ -142,7 +142,7 @@ final class pluginfile_test extends advanced_testcase {
         $args = explode('/', substr($path, strlen($prefix)));
         $resolved = videodiscussion_get_video_file($this->context, $args);
         $this->assertInstanceOf(\stored_file::class, $resolved);
-        $this->assertSame($file->get_id(), $resolved->get_id());
+        $this->assertSame((int)$file->get_id(), (int)$resolved->get_id());
         $this->assertSame($file->get_content(), $resolved->get_content());
     }
 
