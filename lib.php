@@ -172,8 +172,12 @@ function videodiscussion_pluginfile($course, $cm, $context, $filearea, $args, $f
     require_login($course, true, $cm);
     require_capability('mod/videodiscussion:view', $context);
 
+    if (count($args) < 2 || (string)array_shift($args) !== '0') {
+        return false;
+    }
+
     $filename = array_pop($args);
-    $filepath = '/' . implode('/', $args) . '/';
+    $filepath = $args ? '/' . implode('/', $args) . '/' : '/';
     $fs = get_file_storage();
     $file = $fs->get_file($context->id, 'mod_videodiscussion', 'video', 0, $filepath, $filename);
     if (!$file || $file->is_directory()) {
